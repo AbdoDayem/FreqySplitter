@@ -3,7 +3,7 @@ import numpy as np
 from scipy.signal import ShortTimeFFT
 from scipy.signal.windows import hann
 
-SR = 44100
+SR = 48000
 BLOCK = 1024
 
 
@@ -12,7 +12,8 @@ def hzToBark(f):
 def barkToHz(z):
     return 1960 * (z + 0.53) / (26.28 - z)
 
-def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000):
+def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000, overlap=0.5):
+    sharp = 1 / max(overlap, 1e-6) - 1
     if type == 'bark':
         arr = np.linspace(hzToBark(lowerFreq), hzToBark(upperFreq), length+1)
         centers = (arr[:-1] + arr[1:]) / 2
@@ -23,6 +24,7 @@ def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000):
             one_hot = np.zeros(length + 2)
             one_hot[i + 1] = 1.0
             w = np.interp(hzToBark(f), centers, one_hot)
+            w = np.clip((w - 0.5) * sharp + 0.5, 0, 1)
             w = 0.5 - 0.5 * np.cos(np.pi * w)
             weights[i] = w
 
@@ -37,6 +39,7 @@ def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000):
             one_hot = np.zeros(length + 2)
             one_hot[i + 1] = 1.0
             w = np.interp(np.log2(np.maximum(f, 1e-6)), centers, one_hot)
+            w = np.clip((w - 0.5) * sharp + 0.5, 0, 1)
             w = 0.5 - 0.5 * np.cos(np.pi * w)
             weights[i] = w
 
@@ -45,16 +48,14 @@ def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000):
     
 print(sd.query_devices())
 
-def test(x, fs, channels_num=16, splitType='bark', lowerFreq=10, upperFreq=16000):
-    t = np.arange(fs) / fs
-
+def test(x, fs, channels_num=16, splitType='bark', lowerFreq=10, upperFreq=16000, overlap=0.5):
     SFT = ShortTimeFFT(win=hann(512, sym=False), hop=128, fs=fs)
     Sx = SFT.stft(x)
     f = SFT.f
     if splitType == 'bark':
-        weights = generateSplit('bark', channels_num, f, lowerFreq, upperFreq)
+        weights = generateSplit('bark', channels_num, f, lowerFreq, upperFreq, overlap)
     elif splitType == 'octave':
-        weights = generateSplit('octave', channels_num, f)
+        weights = generateSplit('octave', channels_num, f, lowerFreq, upperFreq, overlap)
 
 
 
@@ -70,7 +71,7 @@ def test(x, fs, channels_num=16, splitType='bark', lowerFreq=10, upperFreq=16000
 buf = np.zeros(3 * BLOCK, dtype=np.float32)
 
 with sd.InputStream(device=1, samplerate=SR, channels=2, blocksize=BLOCK, dtype='float32') as instream, \
-     sd.OutputStream(device=14, samplerate=SR, channels=24, blocksize=BLOCK, dtype='float32') as outstream:
+     sd.OutputStream(device=14, samplerate=SR, channels=8, blocksize=BLOCK, dtype='float32') as outstream:
     while True:
         data, overflowed = instream.read(BLOCK)
 
@@ -79,11 +80,11 @@ with sd.InputStream(device=1, samplerate=SR, channels=2, blocksize=BLOCK, dtype=
         buf[:-BLOCK] = buf[BLOCK:]     
         buf[-BLOCK:] = samples         
 
-        bands = test(buf, SR, channels_num=24, splitType='bark', lowerFreq=0, upperFreq=20000)   
+        bands = test(buf, SR, channels_num=8, splitType='bark', lowerFreq=100, upperFreq=1000, overlap=0)   
         bands = bands[:, BLOCK:2 * BLOCK]
 
-        out = np.zeros((BLOCK, 24), dtype=np.float32)
-        n = min(len(bands), 24)
+        out = np.zeros((BLOCK, 8), dtype=np.float32)
+        n = min(len(bands), 8)
         out[:, :n] = bands[:n].T
 
         underflowed = outstream.write(out)
