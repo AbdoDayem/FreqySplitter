@@ -2,7 +2,7 @@ import sounddevice as sd
 import numpy as np
 from scipy.signal import ShortTimeFFT
 from scipy.signal.windows import hann
-
+import random
 SR = 48000
 BLOCK = 1024
 
@@ -20,6 +20,7 @@ def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000, overlap=0.5):
         step = arr[1] - arr[0]
         centers = np.concatenate(([centers[0] - step], centers, [centers[-1] + step]))
         weights = np.zeros((length, len(f)))
+        print(barkToHz(arr))
         for i in range(length):
             one_hot = np.zeros(length + 2)
             one_hot[i + 1] = 1.0
@@ -47,16 +48,17 @@ def generateSplit(type, length, f, lowerFreq=0, upperFreq=16000, overlap=0.5):
 
     
 print(sd.query_devices())
+SFT = ShortTimeFFT(win=hann(512, sym=False), hop=128, fs=SR)
+Sx = SFT.stft(np.zeros(512 * 3))
+f = SFT.f
+weights = generateSplit('bark', 2, f, 100, 15000, 0)
 
-def test(x, fs, channels_num=16, splitType='bark', lowerFreq=10, upperFreq=16000, overlap=0.5):
+
+
+def test(x, fs):
     SFT = ShortTimeFFT(win=hann(512, sym=False), hop=128, fs=fs)
     Sx = SFT.stft(x)
     f = SFT.f
-    if splitType == 'bark':
-        weights = generateSplit('bark', channels_num, f, lowerFreq, upperFreq, overlap)
-    elif splitType == 'octave':
-        weights = generateSplit('octave', channels_num, f, lowerFreq, upperFreq, overlap)
-
 
 
     channels = []
@@ -70,8 +72,8 @@ def test(x, fs, channels_num=16, splitType='bark', lowerFreq=10, upperFreq=16000
 
 buf = np.zeros(3 * BLOCK, dtype=np.float32)
 
-with sd.InputStream(device=1, samplerate=SR, channels=2, blocksize=BLOCK, dtype='float32') as instream, \
-     sd.OutputStream(device=14, samplerate=SR, channels=8, blocksize=BLOCK, dtype='float32') as outstream:
+with sd.InputStream(device=2, samplerate=SR, channels=1, blocksize=BLOCK, dtype='float32') as instream, \
+     sd.OutputStream(device=3, samplerate=SR, channels=2, blocksize=BLOCK, dtype='float32') as outstream:
     while True:
         data, overflowed = instream.read(BLOCK)
 
@@ -80,12 +82,10 @@ with sd.InputStream(device=1, samplerate=SR, channels=2, blocksize=BLOCK, dtype=
         buf[:-BLOCK] = buf[BLOCK:]     
         buf[-BLOCK:] = samples         
 
-        bands = test(buf, SR, channels_num=8, splitType='bark', lowerFreq=100, upperFreq=1000, overlap=0)   
+        bands = test(buf, SR)   
         bands = bands[:, BLOCK:2 * BLOCK]
 
-        out = np.zeros((BLOCK, 8), dtype=np.float32)
-        n = min(len(bands), 8)
-        out[:, :n] = bands[:n].T
+        out = np.ascontiguousarray(bands.T)
 
         underflowed = outstream.write(out)
         if underflowed:
